@@ -36,7 +36,7 @@ marker = android_dir / ".artcraft-android-builder-generated"
 # Bump this whenever the generated launcher template changes so stale wrappers (which live in the
 # source checkout and would otherwise be preserved forever) are regenerated automatically instead
 # of failing against a newer app API.
-GENERATOR_VERSION = "85"
+GENERATOR_VERSION = "86"
 
 # A complete adapter supplied by the user wins over auto-detection. This folder is maintained
 # inside the builder, while its contents are copied into this source checkout.
@@ -2373,6 +2373,14 @@ has_close_guard = bool(re.search(r"pub fn close_requested\b", ui_text))
 # The flag such an app sets once the user answered that prompt ("Don't save", or the save
 # finished). The desktop closes the window when it is set; on Android the activity finishes.
 has_quit_flag = bool(re.search(r"pub quit_requested\b", ui_text))
+# GridCraft 0.20 (craft::ui) has no `close_requested`: its desktop close path asks
+# `close_decision(ctx)`, which returns `Hold` after opening "Do you want to save the changes you
+# made to …?" for the first unsaved workbook, and sets `allow_close` once every workbook was
+# answered ("Save" or "Don't Save"). The back button asks the same, instead of finishing the app
+# with the work unsaved (#251).
+has_close_decision = app == "gridcraft" and not has_close_guard and bool(
+    re.search(r"pub fn close_decision\s*\(\s*&mut\s+self\s*,\s*ctx\s*:\s*&egui::Context\s*\)\s*->\s*CloseDecision\b", ui_text)
+) and bool(re.search(r"pub allow_close\s*:\s*bool\b", ui_text))
 if not re.search(r"\bServices\b|\bNoServices\b", construct) and "Services" not in ui_root and not spec:
     raise SystemExit(f"The UI crate does not visibly export Services; a custom adapter is required for {app}.")
 
@@ -2747,6 +2755,51 @@ icon = "@mipmap/ic_launcher"
         )
     else:
         quit_check = ""
+    # GridCraft asks its own close path (`close_decision`), which needs the context, and reads
+    # Escape without consuming it (its dialogs and the cell editor close on `key_pressed`), so
+    # the "Escape left over" test below cannot tell that the back press closed something. A back
+    # press that finds one of those open is Escape only; one that finds none asks to leave.
+    request_close_params = ""
+    request_close_args = ""
+    back_owned_check = ""
+    if has_close_decision:
+        request_close_params = ", ctx: &egui::Context"
+        request_close_args = "ui.ctx()"
+        close_guard_code = (
+            "        // `CloseDecision::Close` is the default; anything else holds the close while\n"
+            "        // GridCraft asks about the unsaved workbooks (or a print job is running).\n"
+            "        if self.inner.close_decision(ctx) != Default::default() {\n"
+            "            return;\n"
+            "        }\n"
+        )
+        quit_check = (
+            "        if !self.closing && self.inner.allow_close {\n"
+            "            // Every unsaved workbook was answered (\"Save\" or \"Don't Save\"), or the\n"
+            "            // app was told to quit: GridCraft closes its window, and the app finishes.\n"
+            "            self.closing = true;\n"
+            + ("            self.persist_now();\n" if persist_on_exit else "")
+            + "            finish_activity(&self.app);\n"
+            "        }\n"
+        )
+        owners = [
+            f"self.inner.{field}.is_some()"
+            for field in ("dialog", "editor", "text_box_editor", "backstage", "message", "selected_object")
+            if re.search(rf"pub {field}\s*:\s*Option<", ui_text)
+        ]
+        if "egui::Popup::is_any_open" in ui_text:
+            owners.append("egui::Popup::is_any_open(ui.ctx())")
+        if owners:
+            # Read before the pass: the pass itself closes what the Escape was for.
+            inner_ui = (
+                "// A menu, a dialog, the cell editor, File, a message or a selected object takes the\n"
+                "        // back press as Escape (it closes), and the app stays.\n"
+                "        let back_owned = self.back_pending\n"
+                "            && ("
+                + "\n                || ".join(owners)
+                + ");\n        "
+                + inner_ui
+            )
+            back_owned_check = " && !back_owned"
 
     app_upper = re.sub(r"[^A-Za-z0-9]", "_", app).upper()
     # The SAF marker tracks the generator version so a reader can tell which template produced a
@@ -3598,7 +3651,7 @@ impl AndroidShell {{
     /// app. `close_requested` is the desktop's own check — the desktop runs it when its window
     /// closes — so the app opens the same "Do you want to quit without saving unsaved changes?"
     /// prompt it shows on the desktop instead of vanishing with unsaved work.
-    fn request_close(&mut self) {{
+    fn request_close(&mut self{request_close_params}) {{
         if self.closing {{
             return;
         }}
@@ -3659,13 +3712,13 @@ impl eframe::App for AndroidShell {{
             // A back press was mapped onto Escape. If the app consumed that Escape (a dialog
             // closed, a panel went back), the button did its job; otherwise back means "leave",
             // as it does on Android — which the app may still refuse, by asking first.
-            if ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {{
+            if ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)){back_owned_check} {{
                 if self.close_asked {{
                     // The app had its say last time (it opened a prompt, which this press just
                     // dismissed); don't ask it again straight away.
                     self.close_asked = false;
                 }} else {{
-                    self.request_close();
+                    self.request_close({request_close_args});
                 }}
             }}
         }}

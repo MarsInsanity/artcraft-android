@@ -1019,6 +1019,7 @@ Apps with unsaved changes:
 - App shows its own "quit without saving?" prompt
 - User confirms → app sets `quit_requested=true`
 - Shell detects `quit_requested` → calls `finish_activity()`
+- GridCraft 0.20 (craft::ui) has neither: Back asks `close_decision(ctx)` (`Hold` opens its "Do you want to save the changes…?" dialog), and the shell finishes once the app sets `allow_close`. GridCraft reads Escape without consuming it, so a Back press that finds a menu, dialog, the cell editor, File, a message or a selected object open is Escape only (#251)
 
 ### 25.3 Lifecycle
 - `onCreate()`: Setup immersive fullscreen, edge-to-edge, caption insets, selection suppression, drop target, IME, handle incoming files
