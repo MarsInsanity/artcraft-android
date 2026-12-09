@@ -137,7 +137,7 @@ class TestLauncherGenerator(unittest.TestCase):
 
     def _generate_minimal_gridcraft(self, tmp_root, quit_rs):
         """Generate the launcher for a skeleton GridCraft workspace whose UI crate declares only
-        the API the close path is generated from, and return the generated `src/lib.rs`."""
+        the API the close path is generated from, and return the generated `src/lib.rs` and the generator's output."""
         src = tmp_root / "gridcraft"
         (src / "crates" / "engine" / "src").mkdir(parents=True)
         (src / "crates" / "ui-egui" / "src" / "app").mkdir(parents=True)
@@ -169,6 +169,34 @@ class TestLauncherGenerator(unittest.TestCase):
             "}\n"
         )
         (src / "crates" / "ui-egui" / "src" / "app" / "quit.rs").write_text(quit_rs)
+        # Another struct's field of the same name (the macro editor's own `name_box` here) must
+        # not be read as the app's.
+        (src / "crates" / "ui-egui" / "src" / "macro_ui.rs").write_text(
+            "pub struct MacroUi {\n    pub name_box: Option<String>,\n}\n"
+        )
+        (src / "crates" / "ui-egui" / "src" / "grid.rs").write_text(
+            "pub struct GridState {\n"
+            "    pub filter_menu: Option<(u32, u32, Pos2)>,\n"
+            "    pub context_menu: Option<Pos2>,\n"
+            "    pub fill_menu: Option<(RangeRef, RangeRef, Pos2)>,\n"
+            "    pub object_menu: Option<(Pos2, &'static str, u32)>,\n"
+            "    pub renaming_tab: Option<usize>,\n"
+            "    pub list_picker: Option<CellRef>,\n"
+            "    pub header_menu: Option<(Pos2, bool)>,\n"
+            "    pub quick_analysis: crate::quick_analysis::State,\n"
+            "    pub selection_mode: SelectionMode,\n"
+            "}\n"
+        )
+        (src / "crates" / "ui-egui" / "src" / "quick_analysis.rs").write_text(
+            "pub struct State {\n    pub open: Option<(u64, RangeRef)>,\n}\n"
+            "fn typing(ctx: &egui::Context) -> bool { ctx.text_edit_focused() }\n"
+        )
+        (src / "crates" / "engine" / "src" / "lib.rs").write_text(
+            "pub struct Session {\n"
+            "    pub clipboard: Option<Clipboard>,\n"
+            "    pub format_painter: Option<(Arc<Workbook>, usize, RangeRef, bool)>,\n"
+            "}\n"
+        )
         chunk = lambda tag, data: struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
         (src / "assets" / "app-icon" / "gridcraft.png").write_bytes(
             b"\x89PNG\r\n\x1a\n"
@@ -182,7 +210,7 @@ class TestLauncherGenerator(unittest.TestCase):
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=src)
         self.assertEqual(result.returncode, 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
-        return (src / "apps" / "gridcraft-android" / "src" / "lib.rs").read_text()
+        return (src / "apps" / "gridcraft-android" / "src" / "lib.rs").read_text(), result.stdout
 
     def test_gridcraft_back_button_asks_its_close_path(self):
         # #251: GridCraft 0.20 has no `close_requested`, so the back button finished the app with
@@ -194,22 +222,25 @@ class TestLauncherGenerator(unittest.TestCase):
             "fn menus(ctx: &egui::Context) -> bool { egui::Popup::is_any_open(ctx) }\n"
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
-            lib_rs = self._generate_minimal_gridcraft(Path(tmp_dir), quit_rs)
+            lib_rs, stdout = self._generate_minimal_gridcraft(Path(tmp_dir), quit_rs)
+        self.assertNotIn("no close_decision", stdout)
         close = lib_rs[lib_rs.index("    fn request_close(&mut self, ctx: &egui::Context) {"):]
         close = close[: close.index("\n    }\n")]
         self.assertIn("if self.inner.close_decision(ctx) != Default::default() {\n            return;\n        }", close)
-        self.assertLess(close.index("close_decision(ctx)"), close.index("finish_activity(&self.app);"))
+        self.assertLess(close.index("close_decision(ctx)"), close.index("self.persist_now();"))
+        self.assertLess(close.index("self.persist_now();"), close.index("finish_activity(&self.app);"))
         # Answering "Save"/"Don't Save" for every workbook sets `allow_close`: the app finishes then.
         self.assertIn(
             "if !self.closing && self.inner.allow_close {\n", lib_rs
         )
         quit = lib_rs[lib_rs.index("if !self.closing && self.inner.allow_close {"):]
         self.assertLess(quit.index("self.persist_now();"), quit.index("finish_activity(&self.app);"))
-        # GridCraft reads Escape without consuming it, so whatever was open before the pass owns
-        # the back press (it closes as Escape) and the app stays.
+        # Much of what Escape closes in GridCraft reads the key without consuming it, so whatever
+        # was open before the pass owns the back press (it closes as Escape) and the app stays.
         ui = lib_rs[lib_rs.index("    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {"):]
         owned = ui.index("let back_owned = self.back_pending")
         self.assertLess(owned, ui.index("self.inner.ui(ui);"))
+        snapshot = ui[owned : ui.index("self.inner.ui(ui);")]
         for check in (
             "self.inner.dialog.is_some()",
             "self.inner.editor.is_some()",
@@ -217,15 +248,30 @@ class TestLauncherGenerator(unittest.TestCase):
             "self.inner.backstage.is_some()",
             "self.inner.message.is_some()",
             "self.inner.selected_object.is_some()",
+            "self.inner.grid.context_menu.is_some()",
+            "self.inner.grid.object_menu.is_some()",
+            "self.inner.grid.header_menu.is_some()",
+            "self.inner.grid.fill_menu.is_some()",
+            "self.inner.grid.filter_menu.is_some()",
+            "self.inner.grid.list_picker.is_some()",
+            "self.inner.grid.renaming_tab.is_some()",
+            "self.inner.grid.quick_analysis.open.is_some()",
+            "self.inner.grid.selection_mode != Default::default()",
+            "self.inner.session.clipboard.is_some()",
+            "self.inner.session.format_painter.is_some()",
             "egui::Popup::is_any_open(ui.ctx())",
+            "ui.ctx().text_edit_focused()",
         ):
-            self.assertIn(check, ui[owned : ui.index("self.inner.ui(ui);")])
+            self.assertIn(check, snapshot)
+        # `name_box` is only declared on another struct in this fixture.
+        self.assertNotIn("name_box", snapshot)
         self.assertIn("egui::Key::Escape)) && !back_owned {", ui)
         self.assertIn("self.request_close(ui.ctx());", ui)
 
     def test_gridcraft_without_close_decision_keeps_the_plain_close(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            lib_rs = self._generate_minimal_gridcraft(Path(tmp_dir), "")
+            lib_rs, stdout = self._generate_minimal_gridcraft(Path(tmp_dir), "")
+        self.assertIn("GridCraft: no close_decision(ctx)/allow_close close path found", stdout)
         self.assertIn("    fn request_close(&mut self) {", lib_rs)
         self.assertIn("self.request_close();", lib_rs)
         self.assertNotIn("back_owned", lib_rs)

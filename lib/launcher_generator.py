@@ -2755,13 +2755,16 @@ icon = "@mipmap/ic_launcher"
         )
     else:
         quit_check = ""
-    # GridCraft asks its own close path (`close_decision`), which needs the context, and reads
-    # Escape without consuming it (its dialogs and the cell editor close on `key_pressed`), so
-    # the "Escape left over" test below cannot tell that the back press closed something. A back
-    # press that finds one of those open is Escape only; one that finds none asks to leave.
+    # GridCraft asks its own close path (`close_decision`), which needs the context. Much of what
+    # Escape closes in GridCraft reads the key without consuming it (its dialogs, the cell editor,
+    # the grid's menus, the copy marquee and Format Painter), so the "Escape left over" test below
+    # cannot tell that the back press closed something. A back press that finds one of those open
+    # is Escape only; one that finds none asks to leave.
     request_close_params = ""
     request_close_args = ""
     back_owned_check = ""
+    if app == "gridcraft" and not has_close_decision:
+        print("  GridCraft: no close_decision(ctx)/allow_close close path found; the back button finishes the app without asking")
     if has_close_decision:
         request_close_params = ", ctx: &egui::Context"
         request_close_args = "ui.ctx()"
@@ -2771,6 +2774,7 @@ icon = "@mipmap/ic_launcher"
             "        if self.inner.close_decision(ctx) != Default::default() {\n"
             "            return;\n"
             "        }\n"
+            + ("        self.persist_now();\n" if persist_on_exit else "")
         )
         quit_check = (
             "        if !self.closing && self.inner.allow_close {\n"
@@ -2781,18 +2785,46 @@ icon = "@mipmap/ic_launcher"
             + "            finish_activity(&self.app);\n"
             "        }\n"
         )
-        owners = [
-            f"self.inner.{field}.is_some()"
-            for field in ("dialog", "editor", "text_box_editor", "backstage", "message", "selected_object")
-            if re.search(rf"pub {field}\s*:\s*Option<", ui_text)
+
+        def struct_body(text, name):
+            m = re.search(r"pub struct " + name + r"\s*\{(.*?)\n\}", text, re.S)
+            return m.group(1) if m else ""
+
+        def read_src(rel):
+            path = src / rel
+            return path.read_text(errors="replace") if path.is_file() else ""
+
+        # Each state is read only when its field is declared on the struct it is read from, so a
+        # renamed field drops out of the check instead of breaking the build.
+        app_fields = struct_body(ui_text, re.escape(app_type))
+        grid_fields = struct_body(read_src("crates/ui-egui/src/grid.rs"), "GridState")
+        session_fields = struct_body(read_src("crates/engine/src/lib.rs"), "Session")
+        analysis_fields = struct_body(read_src("crates/ui-egui/src/quick_analysis.rs"), "State")
+        candidates = [
+            (app_fields, field, f"self.inner.{field}.is_some()")
+            for field in ("dialog", "editor", "text_box_editor", "backstage", "message", "selected_object", "name_box")
+        ] + [
+            (grid_fields, field, f"self.inner.grid.{field}.is_some()")
+            for field in ("context_menu", "object_menu", "header_menu", "fill_menu", "filter_menu", "list_picker", "renaming_tab")
+        ] + [
+            (session_fields, field, f"self.inner.session.{field}.is_some()")
+            for field in ("clipboard", "format_painter")
         ]
+        owners = [expr for body, field, expr in candidates if re.search(r"\bpub " + field + r"\s*:\s*Option<", body)]
+        if "pub quick_analysis:" in grid_fields and re.search(r"\bpub open\s*:\s*Option<", analysis_fields):
+            owners.append("self.inner.grid.quick_analysis.open.is_some()")
+        # F8 / Shift+F8 selection modes; `Off` is the default.
+        if re.search(r"\bpub selection_mode\s*:\s*SelectionMode\b", grid_fields):
+            owners.append("self.inner.grid.selection_mode != Default::default()")
         if "egui::Popup::is_any_open" in ui_text:
             owners.append("egui::Popup::is_any_open(ui.ctx())")
+        if "text_edit_focused()" in ui_text:
+            owners.append("ui.ctx().text_edit_focused()")
         if owners:
             # Read before the pass: the pass itself closes what the Escape was for.
             inner_ui = (
-                "// A menu, a dialog, the cell editor, File, a message or a selected object takes the\n"
-                "        // back press as Escape (it closes), and the app stays.\n"
+                "// A menu, a dialog, a text field, a pending copy or Format Painter, a selection mode\n"
+                "        // and the like take the back press as Escape (it closes them), and the app stays.\n"
                 "        let back_owned = self.back_pending\n"
                 "            && ("
                 + "\n                || ".join(owners)

@@ -174,7 +174,7 @@ The system uses a decentralized modular approach:
 BUILDER_VERSION="0.7.1"  # Set in lib/build-common.sh
 UPDATE_API_URL="https://api.github.com/repos/MostafaXS1/artcraft-android/releases/latest"
 UPDATE_PAGE_URL="https://github.com/MostafaXS1/artcraft-android/releases/latest"
-GENERATOR_VERSION="85"   # Set in lib/launcher_generator.py
+GENERATOR_VERSION="86"   # Set in lib/launcher_generator.py
 ```
 
 **Repository mappings (`lib/catalog.sh`):**
@@ -330,7 +330,7 @@ All other apps use the standalone Python generator in `lib/launcher_generator.py
 
 ### 10.1 Generator Constants and Flow
 ```python
-GENERATOR_VERSION = "85"
+GENERATOR_VERSION = "86"
 # Marker file: .artcraft-android-builder-generated contains version
 ```
 
@@ -1019,7 +1019,7 @@ Apps with unsaved changes:
 - App shows its own "quit without saving?" prompt
 - User confirms → app sets `quit_requested=true`
 - Shell detects `quit_requested` → calls `finish_activity()`
-- GridCraft 0.20 (craft::ui) has neither: Back asks `close_decision(ctx)` (`Hold` opens its "Do you want to save the changes…?" dialog), and the shell finishes once the app sets `allow_close`. GridCraft reads Escape without consuming it, so a Back press that finds a menu, dialog, the cell editor, File, a message or a selected object open is Escape only (#251)
+- GridCraft 0.20 (craft::ui) has neither: Back asks `close_decision(ctx)` (`Hold` opens its "Do you want to save the changes…?" dialog), and the shell finishes once the app sets `allow_close` (saving prefs and flushing the SAF save mirror first, on the clean close too). Many of the things Escape closes in GridCraft (its dialogs, the cell editor, the grid's menus, the copy marquee, Format Painter, the F8 selection modes) read the key without consuming it, so a Back press that finds one of them, a focused text field or any egui popup open is Escape only. Each state is read only if its field is declared on its struct in the checkout (`SheetApp`, `GridState`, `Session`, Quick Analysis `State`); the generator logs when GridCraft's close API is not found (#251)
 
 ### 25.3 Lifecycle
 - `onCreate()`: Setup immersive fullscreen, edge-to-edge, caption insets, selection suppression, drop target, IME, handle incoming files
@@ -1972,7 +1972,7 @@ bash build.sh -app
 ## 51. Version History & Changelog Notes
 
 ### 51.1 Generator Version
-`GENERATOR_VERSION = "85"` in `lib/launcher_generator.py`
+`GENERATOR_VERSION = "86"` in `lib/launcher_generator.py`
 Bump when launcher template changes significantly.
 
 ### 51.2 Builder Version
