@@ -11,6 +11,8 @@ What changed:
 - The same rule is applied to `templates/android/SafActivity.java`, `__CLASS__.java` and every adapter `*Activity.java` that carried the old fallback.
 - `GENERATOR_VERSION` is 91 (above #249's 90), so existing launchers pick up the new SafActivity.
 
-Testing: host tests pass. `test/test_android_fixes.py` checks the template and every adapter Activity that uses `uriForSibling`. The fork's CI fails only on the existing `OnceLock` import in `touch_gestures.rs` from current `main` (already fixed on `other-testing`), which this change doesn't touch.
+Also carries the 6-line `templates/android/touch_gestures.rs` fix from `other-testing` (import `OnceLock`, key the tap map by `id.0`). Current `main` doesn't compile without it, and it's the same file, so it merges cleanly either way.
+
+Testing: host tests pass, and `test/test_android_fixes.py` checks the template and every adapter Activity that uses `uriForSibling`. On my fork, CI builds GridCraft and VectorCraft fine. WordCraft and PhotoCraft fail inside `storytold/craft-libs` (`crates/ui-contract/src/contract/items/hooks.rs:1436`, `cannot find value maximum`), which those apps' own sources pull in. Nothing in this change touches it.
 
 Compare: https://github.com/MostafaXS1/artcraft-android/compare/main...MarsInsanity:artcraft-android:fix/photocraft-raw-sidecar-overwrite

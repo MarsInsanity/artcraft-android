@@ -13,6 +13,8 @@ What changed (generated GridCraft shell only):
 
 The other apps' output is unchanged apart from `GENERATOR_VERSION` (91, above #249's 90).
 
-Testing: host tests pass (`test/test_launcher_generator.py` adds coverage). The fork's CI fails only at `apps/gridcraft-android/src/touch_gestures.rs:262` with "cannot find type `OnceLock`". That comes from current `main`, which already has the import fixed on `other-testing`, and it isn't caused by this change.
+Also carries the 6-line `templates/android/touch_gestures.rs` fix from `other-testing` (import `OnceLock`, key the tap map by `id.0`). Current `main` doesn't compile without it, and it's the same file, so it merges cleanly either way.
+
+Testing: host tests pass (`test/test_launcher_generator.py` adds coverage), and the GridCraft CI build is green on my fork.
 
 Compare: https://github.com/MostafaXS1/artcraft-android/compare/main...MarsInsanity:artcraft-android:fix/251-gridcraft-back-save-prompt
