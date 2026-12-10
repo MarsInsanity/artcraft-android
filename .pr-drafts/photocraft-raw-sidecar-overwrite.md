@@ -1,3 +1,5 @@
+> **Status: ON HOLD (2026-12-10).** Do not open until `storytold/craft-libs` fixes `cannot find value maximum` (crates/ui-contract/src/contract/items/hooks.rs:1436) and WordCraft and PhotoCraft build green on the fork. Then merge upstream main, re-run CI and check `GENERATOR_VERSION` is still above every open upstream PR's before opening.
+
 # Title
 Never write a sibling file into an opened SAF document (PhotoCraft RAW overwrite) [ci: photocraft gridcraft wordcraft vectorcraft]
 
